@@ -17,27 +17,12 @@ from collections import defaultdict
 from pathlib import Path
 from struct import unpack
 
-import cv2
 import matplotlib.pyplot as pl
 import numpy as np
-import opensfm.actions.undistort as osfm_u
 from matplotlib import cm
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
-try:
-    from opensfm import dataset, features, pygeometry, pymap, types
-except ImportError:
-    # If ImportError, try importing without 'types'
-    try:
-        from opensfm import dataset, features, pygeometry, pymap
-
-        types = None
-    except ImportError as e:
-        print(f"Fallback import failed: {e}")
-        dataset = features = pygeometry = pymap = types = None
-except Exception as e:
-    print(f"Unexpected error importing OpenSfM: {e}")
-    dataset = features = pygeometry = pymap = types = None
+from opensfm import dataset, features, pygeometry, pymap, types, undistort
 
 
 EXPORT_DIR_NAME = "opensfm_export"
@@ -56,45 +41,6 @@ camera_models = {
     9: ("RADIAL_FISHEYE", 5),
     10: ("THIN_PRISM_FISHEYE", 12),
 }
-
-
-def compute_and_save_undistorted_reconstruction(
-    reconstruction, tracks_manager, data, udata
-):
-    image_format = data.config["undistorted_image_format"]
-    urec = types.Reconstruction()
-    utracks_manager = pymap.TracksManager()
-    undistorted_shots = []
-    for shot in reconstruction.shots.values():
-        if shot.camera.projection_type == "perspective":
-            ucamera = osfm_u.perspective_camera_from_perspective(shot.camera)
-        elif shot.camera.projection_type == "brown":
-            ucamera = osfm_u.perspective_camera_from_brown(shot.camera)
-        elif shot.camera.projection_type == "fisheye":
-            ucamera = osfm_u.perspective_camera_from_fisheye(shot.camera)
-        else:
-            raise ValueError
-        urec.add_camera(ucamera)
-        ushot = osfm_u.get_shot_with_different_camera(urec, shot, image_format)
-        if tracks_manager:
-            osfm_u.add_subshot_tracks(
-                tracks_manager, utracks_manager, shot, ushot)
-        undistorted_shots.append(ushot)
-
-        image = data.load_image(shot.id, unchanged=True, anydepth=True)
-        if image is not None:
-            max_size = data.config["undistorted_image_max_size"]
-            undistorted = osfm_u.undistort_image(
-                shot, undistorted_shots, image, cv2.INTER_AREA, max_size
-            )
-            for k, v in undistorted.items():
-                udata.save_undistorted_image(k, v)
-
-    udata.save_undistorted_reconstruction([urec])
-    if tracks_manager:
-        udata.save_undistorted_tracks_manager(utracks_manager)
-
-    return urec
 
 
 def small_colorbar(ax, mappable=None):
@@ -123,7 +69,7 @@ def import_cameras_images(db, data):
     cameras = {}
     for row in cursor:
         camera_id, camera_model_id, width, height, prior_focal, params = row
-        params = np.fromstring(params, dtype=np.double)
+        params = np.frombuffer(params, dtype=np.double)
         cam = cam_from_colmap_params(
             camera_model_id, width, height, params, prior_focal
         )
@@ -189,7 +135,7 @@ def import_features(db, data, image_map, camera_map):
         filename, camera_id = image_map[image_id]
         cam = camera_map[camera_id]
 
-        arr = np.fromstring(arr, dtype=np.float32).reshape((n_rows, n_cols))
+        arr = np.frombuffer(arr, dtype=np.float32).reshape((n_rows, n_cols)).copy()
 
         rgb = data.load_image(filename).astype(np.float32)
         xc = np.clip(arr[:, 1].astype(int), 0, rgb.shape[0] - 1)
@@ -217,7 +163,7 @@ def import_features(db, data, image_map, camera_map):
     for row in cursor:
         image_id, n_rows, n_cols, arr = row
         filename, _ = image_map[image_id]
-        descriptors = np.fromstring(
+        descriptors = np.frombuffer(
             arr, dtype=np.uint8).reshape((n_rows, n_cols))
         kp = keypoints[image_id]
         features_data = features.FeaturesData(
@@ -240,7 +186,7 @@ def import_matches(db, data, image_map):
 
     for row in cursor:
         pair_id = row[0]
-        inlier_matches = np.fromstring(row[1], dtype=np.uint32).reshape(-1, 2)
+        inlier_matches = np.frombuffer(row[1], dtype=np.uint32).reshape(-1, 2)
         image_id1, image_id2 = pair_id_to_image_ids(pair_id)
         image_name1 = image_map[image_id1][0]
         image_name2 = image_map[image_id2][0]
@@ -543,7 +489,7 @@ def main():
         "database", help="path to the database to be processed")
     parser.add_argument("images", help="path to the images")
     args = parser.parse_args()
-    logger.info(f"Converting {args.database} to COLMAP format")
+    logger.info(f"Converting {args.database} to OpenSfM format")
 
     p_db = Path(args.database)
     assert p_db.is_file()
@@ -591,10 +537,13 @@ def main():
         data.save_tracks_manager(tracks_manager)
 
         # Save undistorted reconstruction as well
-        udata = dataset.UndistortedDataSet(data, io_handler=data.io_handler)
-        urec = compute_and_save_undistorted_reconstruction(
-            reconstruction, tracks_manager, data, udata
+        udata = dataset.UndistortedDataSet(
+            data, os.path.join(data.data_path, "undistorted"), io_handler=data.io_handler
         )
+        undistort.undistort_reconstruction_with_images(
+            tracks_manager, reconstruction, data, udata
+        )
+        urec = udata.load_undistorted_reconstruction()[0]
 
         # Project colmap's fused pointcloud to save depths in opensfm format
         path_ply = p_db.parent / "dense/fused.ply"
