@@ -105,6 +105,15 @@ def import_cameras_images(db, data):
     return cameras, images_map
 
 
+def colmap_to_normalized(pixel_coords, width, height):
+    """Convert COLMAP pixel coordinates to OpenSfM normalized coordinates.
+
+    COLMAP puts the centre of the first pixel at 0.5, OpenSfM pixel
+    coordinates put it at 0, so shift by half a pixel before normalizing.
+    """
+    return features.normalized_image_coordinates(pixel_coords - 0.5, width, height)
+
+
 def pair_id_to_image_ids(pair_id):
     image_id2 = pair_id % 2147483647
     image_id1 = (pair_id - image_id2) // 2147483647
@@ -142,9 +151,7 @@ def import_features(db, data, image_map, camera_map):
         yc = np.clip(arr[:, 0].astype(int), 0, rgb.shape[1] - 1)
         colors[image_id] = rgb[xc, yc, :]
 
-        arr[:, :2] = features.normalized_image_coordinates(
-            arr[:, :2], cam.width, cam.height
-        )
+        arr[:, :2] = colmap_to_normalized(arr[:, :2], cam.width, cam.height)
         if n_cols == 4:
             x, y, s, o = arr[:, 0], arr[:, 1], arr[:, 2], arr[:, 3]
         elif n_cols == 6:
@@ -359,9 +366,13 @@ def import_images_reconstruction(path_images, keypoints, rec):
                 if point3d_id != np.iinfo(np.uint64).max:
                     kp = keypoints[image_id][point2d_ix]
                     r, g, b = rec.points[str(point3d_id)].color
+                    camera = rec.cameras[str(camera_id)]
+                    xn, yn = colmap_to_normalized(
+                        np.array([[x, y]]), camera.width, camera.height
+                    )[0]
                     obs = pymap.Observation(
-                        x,
-                        y,
+                        xn,
+                        yn,
                         kp[2],
                         int(r),
                         int(g),
