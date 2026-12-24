@@ -432,6 +432,47 @@ def test_camera_id_basic():
     assert "4000" in cid
 
 
+def test_camera_id_digital_zoom():
+    """Digitally zoomed images get their own camera; others keep their id."""
+    args = ("DJI", "FC9313", 8192, 6144, "perspective", 0.6666)
+    plain = exif.camera_id_(*args)
+    assert exif.camera_id_(*args, None) == plain
+    assert exif.camera_id_(*args, 1.0) == plain
+    assert exif.camera_id_(*args, 2.0) == plain + " zoom2"
+    assert exif.camera_id_(*args, 2.5) != exif.camera_id_(*args, 2.0)
+
+
+def test_camera_id_from_exif_with_digital_zoom():
+    d = {
+        "make": "DJI",
+        "model": "FC9313",
+        "width": 8192,
+        "height": 6144,
+        "projection_type": "perspective",
+        "focal_ratio": 0.6666,
+    }
+    assert exif.camera_id({**d, "digital_zoom_ratio": 2.0}) != exif.camera_id(d)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (exifread.utils.Ratio(2, 1), 2.0),
+        (exifread.utils.Ratio(5, 2), 2.5),
+        (exifread.utils.Ratio(1, 1), None),
+        (exifread.utils.Ratio(0, 0), None),  # how EXIF says "not used"
+    ],
+)
+def test_digital_zoom_ratio_parsing(monkeypatch, value, expected):
+    e = create_exif_with_tags({"EXIF DigitalZoomRatio": MockTag([value])}, monkeypatch)
+    assert e.extract_digital_zoom_ratio() == expected
+
+
+def test_digital_zoom_ratio_absent(monkeypatch):
+    e = create_exif_with_tags({}, monkeypatch)
+    assert e.extract_digital_zoom_ratio() is None
+
+
 # ── DOP extraction ──────────────────────────────────────────────────
 
 

@@ -97,26 +97,39 @@ def camera_id(exif: Dict[str, Any]) -> str:
         exif["height"],
         exif["projection_type"],
         exif["focal_ratio"],
+        exif.get("digital_zoom_ratio"),
     )
 
 
 def camera_id_(
-    make: str, model: str, width: int, height: int, projection_type: str, focal: float
+    make: str,
+    model: str,
+    width: int,
+    height: int,
+    projection_type: str,
+    focal: float,
+    digital_zoom_ratio: Optional[float] = None,
 ) -> str:
+    """Identifier of the camera (body, lens and settings) that took an image.
+
+    Images taken with digital zoom are crops of the sensor, so they get a
+    camera of their own: ``digital_zoom_ratio`` is added when it is above 1.
+    """
     if make != "unknown":
         # remove duplicate 'make' information in 'model'
         model = model.replace(make, "")
-    return " ".join(
-        [
-            "v2",
-            make.strip(),
-            model.strip(),
-            str(int(width)),
-            str(int(height)),
-            projection_type,
-            str(float(focal))[:6],
-        ]
-    ).lower()
+    parts = [
+        "v2",
+        make.strip(),
+        model.strip(),
+        str(int(width)),
+        str(int(height)),
+        projection_type,
+        str(float(focal))[:6],
+    ]
+    if digital_zoom_ratio is not None and digital_zoom_ratio > 1:
+        parts.append(f"zoom{float(digital_zoom_ratio):g}")
+    return " ".join(parts).lower()
 
 
 def extract_exif_from_file(
@@ -274,6 +287,23 @@ class EXIF:
             sensor_string(make, model),
         )
         return focal_35, focal_ratio
+
+    def extract_digital_zoom_ratio(self) -> Optional[float]:
+        """Digital zoom ratio, or None when digital zoom was not used.
+
+        EXIF writes 0/0 or 1 when there was no digital zoom.
+        """
+        tag = self.tags.get("EXIF DigitalZoomRatio")
+        if tag is None:
+            return None
+        value = tag.values[0]
+        if isinstance(value, exifread.utils.Ratio):
+            if float(value.den) == 0:
+                return None
+            ratio = float(value.num) / float(value.den)
+        else:
+            ratio = float(value)
+        return ratio if ratio > 1 else None
 
     def extract_sensor_width(self) -> Optional[float]:
         """Compute sensor with from width and resolution."""
@@ -684,6 +714,10 @@ class EXIF:
             "capture_time": capture_time,
             "gps": geo,
         }
+
+        digital_zoom_ratio = self.extract_digital_zoom_ratio()
+        if digital_zoom_ratio is not None:
+            d["digital_zoom_ratio"] = digital_zoom_ratio
 
         maybe_relative_altitude = self.extract_relative_altitude()
         if maybe_relative_altitude is not None:
