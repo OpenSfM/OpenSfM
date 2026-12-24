@@ -1,5 +1,5 @@
 # pyre-strict
-from opensfm import reconstruction
+from opensfm import pygeometry, reconstruction, types
 from opensfm.synthetic_data import synthetic_dataset, synthetic_scene
 
 
@@ -86,3 +86,35 @@ def test_reconstruction_triangulation_rig(
 
     assert errors["rig_shot_assignment_ratio"] == 1.0
     assert errors["rig_instance_assignment_ratio"] == 1.0
+
+
+def test_reconstruct_from_prior_drops_shots_without_tracks(
+    scene_synthetic_triangulation: synthetic_scene.SyntheticInputData,
+) -> None:
+    """A prior shot absent from the tracks (an image that matched nothing) must
+    not end up in the reconstruction as a shot without observations."""
+    reference = scene_synthetic_triangulation.reconstruction
+    dataset = synthetic_dataset.SyntheticDataSet(
+        reference,
+        scene_synthetic_triangulation.exifs,
+        scene_synthetic_triangulation.features,
+        scene_synthetic_triangulation.tracks_manager,
+    )
+
+    prior = types.Reconstruction()
+    prior.reference = reference.reference
+    for camera in reference.cameras.values():
+        prior.add_camera(camera)
+    for shot in reference.shots.values():
+        prior.create_shot(shot.id, shot.camera.id, shot.pose)
+    some_camera = next(iter(reference.cameras))
+    prior.create_shot("no_tracks.jpg", some_camera, pygeometry.Pose())
+
+    report, rec = reconstruction.reconstruct_from_prior(
+        dataset, scene_synthetic_triangulation.tracks_manager, prior
+    )
+
+    assert "no_tracks.jpg" not in rec.shots
+    assert set(rec.shots) == set(reference.shots)
+    assert "no_tracks.jpg" in report["not_reconstructed_images"]
+    assert len(rec.points) > 0
