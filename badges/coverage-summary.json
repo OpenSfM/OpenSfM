@@ -6,8 +6,8 @@
   },
   "reports": [
     {
-      "branch_rate": 46.38297872340426,
-      "branches_covered": 2180,
+      "branch_rate": 46.34042553191489,
+      "branches_covered": 2178,
       "branches_valid": 4700,
       "line_rate": 62.32196806214934,
       "lines_covered": 10108,
@@ -15,21 +15,21 @@
       "name": "coverage-python"
     },
     {
-      "branch_rate": 28.72982456140351,
-      "branches_covered": 12282,
+      "branch_rate": 28.727485380116956,
+      "branches_covered": 12281,
       "branches_valid": 42750,
-      "line_rate": 51.576055523423946,
-      "lines_covered": 14268,
+      "line_rate": 51.57244071717756,
+      "lines_covered": 14267,
       "lines_valid": 27664,
       "name": "coverage-cpp"
     }
   ],
   "total": {
-    "branch_rate": 30.478398314014754,
-    "branches_covered": 14462,
+    "branch_rate": 30.472075869336145,
+    "branches_covered": 14459,
     "branches_valid": 47450,
-    "line_rate": 55.54770640111205,
-    "lines_covered": 24376,
+    "line_rate": 55.54542761433813,
+    "lines_covered": 24375,
     "lines_valid": 43883,
     "name": "total"
   }
