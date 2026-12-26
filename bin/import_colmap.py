@@ -85,14 +85,13 @@ def import_cameras_images(db, data):
         images_map[image_id] = (filename, camera_id)
         cam = cameras[camera_id]
 
-        focal_ratio = cam.focal_x if cam.projection_type == "brown" else cam.focal
         exif_data = {
             "make": "unknown",
             "model": "unknown",
             "width": cam.width,
             "height": cam.height,
             "projection_type": cam.projection_type,
-            "focal_ratio": focal_ratio,
+            "focal_ratio": cam.focal,
             "orientation": 1,
             "camera": "{}".format(camera_id),
             "skey": "TheSequence",
@@ -231,18 +230,46 @@ def cam_from_colmap_params(camera_model_id, width, height, params, prior_focal=1
     """
     Helper function to map from colmap parameters to an OpenSfM camera
     """
-    mapping = {1: "pinhole", 3: "perspective", 9: "fisheye"}
-    if camera_model_id not in mapping.keys():
-        raise ValueError("Not supported: " + camera_models[camera_model_id][0])
-    projection_type = mapping[camera_model_id]
-    normalizer = max(width, height)
-    focal = params[0] / normalizer if prior_focal else 0.85
-    if projection_type == "perspective":
-        cam = pygeometry.Camera.create_perspective(focal, params[3], params[4])
-    elif projection_type == "pinhole":
-        cam = pygeometry.Camera.create_perspective(focal, 0, 0)
-    else:  # projection_type == 'fisheye'
-        cam = pygeometry.Camera.create_fisheye(focal, params[3], 0)
+    name = camera_models.get(camera_model_id, (f"camera model {camera_model_id}",))[0]
+    k1 = k2 = k3 = k4 = p1 = p2 = 0.0
+    if name == "SIMPLE_PINHOLE":
+        fx, cx, cy = params
+        fy = fx
+    elif name == "PINHOLE":
+        fx, fy, cx, cy = params
+    elif name in ("SIMPLE_RADIAL", "SIMPLE_RADIAL_FISHEYE"):
+        fx, cx, cy, k1 = params
+        fy = fx
+    elif name in ("RADIAL", "RADIAL_FISHEYE"):
+        fx, cx, cy, k1, k2 = params
+        fy = fx
+    elif name == "OPENCV":
+        fx, fy, cx, cy, k1, k2, p1, p2 = params
+    elif name == "OPENCV_FISHEYE":
+        fx, fy, cx, cy, k1, k2, k3, k4 = params
+    elif name == "FULL_OPENCV":
+        fx, fy, cx, cy, k1, k2, p1, p2, k3, k4, k5, k6 = params
+        if k4 != 0 or k5 != 0 or k6 != 0:
+            raise ValueError("Not supported: FULL_OPENCV with nonzero k4, k5 or k6")
+    else:
+        raise ValueError(f"Not supported: {name} {list(params)}")
+
+    size = max(width, height)
+    focal = fx / size if prior_focal else 0.85
+    center = np.array([cx - width / 2, cy - height / 2]) / size
+
+    # OpenSfM's perspective and fisheye cameras can't store fx != fy or cx, cy
+    use_full = "OPENCV" in name or fx != fy or center.any()
+    is_fisheye = name.endswith("FISHEYE")
+
+    if is_fisheye and use_full:
+        cam = pygeometry.Camera.create_fisheye_opencv(focal, fy / fx, center, np.array([k1, k2, k3, k4]))
+    elif is_fisheye:
+        cam = pygeometry.Camera.create_fisheye(focal, k1, k2)
+    elif use_full:
+        cam = pygeometry.Camera.create_brown(focal, fy / fx, center, np.array([k1, k2, k3, p1, p2]))
+    else:
+        cam = pygeometry.Camera.create_perspective(focal, k1, k2)
     cam.width = width
     cam.height = height
     return cam
