@@ -247,8 +247,10 @@ def cam_from_colmap_params(camera_model_id, width, height, params, prior_focal=1
         fx, fy, cx, cy, k1, k2, p1, p2 = params
     elif name == "OPENCV_FISHEYE":
         fx, fy, cx, cy, k1, k2, k3, k4 = params
-    elif name == "FULL_OPENCV" and not any(params[9:]):  # OpenSfM has no k4, k5, k6
-        fx, fy, cx, cy, k1, k2, p1, p2, k3 = params[:9]
+    elif name == "FULL_OPENCV":
+        fx, fy, cx, cy, k1, k2, p1, p2, k3, k4, k5, k6 = params
+        if k4 != 0 or k5 != 0 or k6 != 0:
+            raise ValueError("Not supported: FULL_OPENCV with nonzero k4, k5 or k6")
     else:
         raise ValueError(f"Not supported: {name} {list(params)}")
 
