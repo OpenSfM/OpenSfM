@@ -29,7 +29,7 @@ from typing import Dict
 import numpy as np
 import pytest
 from numpy.typing import NDArray
-from opensfm import dataset
+from opensfm import dataset, pymap, types
 from opensfm.test import data_generation
 
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "..", "bin", "import_colmap.py")
@@ -89,3 +89,43 @@ def test_import_workspace(workspace: str, monkeypatch: pytest.MonkeyPatch) -> No
     assert len(rec.points) == NUM_POINTS
     assert len(data.load_tracks_manager().get_track_ids()) == NUM_POINTS
     assert os.path.isfile(os.path.join(data.data_path, "undistorted", "reconstruction.json"))
+
+
+def reprojection_errors(rec: types.Reconstruction, tracks_manager: pymap.TracksManager) -> NDArray:
+    """Distance in pixels between each observation and the projection of its point."""
+    errors = []
+    for shot_id, shot in rec.shots.items():
+        size = max(shot.camera.width, shot.camera.height)
+        for track_id, obs in tracks_manager.get_shot_observations(shot_id).items():
+            if track_id in rec.points:
+                errors.append(np.linalg.norm(shot.project(rec.points[track_id].coordinates) - obs.point) * size)
+    return np.array(errors)
+
+
+def test_keypoints_follow_colmap_pixel_convention(workspace: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """COLMAP puts the centre of the first pixel at 0.5, OpenSfM normalizes
+    pixel indices (first centre at 0): a COLMAP x maps to (x - w / 2) / size."""
+    data = run_script(workspace, monkeypatch)
+
+    for name, raw in database_keypoints(workspace).items():
+        expected = (raw[:, :2] - [WIDTH / 2, HEIGHT / 2]) / max(WIDTH, HEIGHT)
+        assert np.allclose(data.load_features(name).points[:, :2], expected, atol=1e-6)
+
+
+def test_observations_match_keypoints(workspace: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    data = run_script(workspace, monkeypatch)
+    tracks_manager = data.load_tracks_manager()
+
+    for name in IMAGES:
+        points = data.load_features(name).points
+        for obs in tracks_manager.get_shot_observations(name).values():
+            assert np.allclose(obs.point, points[obs.id, :2], atol=1e-6)
+
+
+def test_observations_match_projections(workspace: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    data = run_script(workspace, monkeypatch)
+
+    errors = reprojection_errors(data.load_reconstruction()[0], data.load_tracks_manager())
+
+    # COLMAP reports a mean reprojection error of 0.54 px for this model.
+    assert len(errors) > 0 and np.median(errors) < 1.0
