@@ -592,7 +592,7 @@ def export_images_reconstruction(
                 for i in range(0, len(points_tuple), 3):
                     x, y, colmap_point_id = points_tuple[i : i + 3]
                     fout_bin.write(pack("<2d", x, y))
-                    fout_bin.write(pack("<q", colmap_point_id))
+                    fout_bin.write(pack("<q", colmap_point_id))  # signed: -1 = no 3D point
             else:
                 fout_txt.write(format_line % tuple(format_tuple + points_tuple))
 
