@@ -432,6 +432,69 @@ def test_camera_id_basic():
     assert "4000" in cid
 
 
+# ── Digital zoom ────────────────────────────────────────────────────
+
+
+def test_model_with_digital_zoom():
+    assert exif.model_with_digital_zoom("TestModel", None) == "TestModel"
+    assert exif.model_with_digital_zoom("TestModel", 1.0) == "TestModel"
+    assert exif.model_with_digital_zoom("TestModel", 2.0) == "TestModel@2x"
+    assert exif.model_with_digital_zoom("TestModel", 2.5) == "TestModel@2.5x"
+    # extract_metadata gives each image of an unknown model its own camera.
+    assert exif.model_with_digital_zoom("unknown", 2.0) == "unknown"
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (exifread.utils.Ratio(2, 1), 2.0),
+        (exifread.utils.Ratio(5, 2), 2.5),
+        (exifread.utils.Ratio(1, 1), None),
+        (exifread.utils.Ratio(0, 0), None),  # how EXIF says "not used"
+    ],
+)
+def test_digital_zoom_ratio_parsing(monkeypatch, value, expected):
+    e = create_exif_with_tags({"EXIF DigitalZoomRatio": MockTag([value])}, monkeypatch)
+    assert e.extract_digital_zoom_ratio() == expected
+
+
+def test_digital_zoom_ratio_absent(monkeypatch):
+    e = create_exif_with_tags({}, monkeypatch)
+    assert e.extract_digital_zoom_ratio() is None
+
+
+def zoom_tags(zoom):
+    """Tags of a camera that only records digital zoom in DigitalZoomRatio:
+    1x and 2x images have the same size and focal length."""
+    return {
+        "Image Make": MockTag("TestMake"),
+        "Image Model": MockTag("TestModel"),
+        "EXIF FocalLengthIn35mmFilm": MockTag([24]),
+        "EXIF DigitalZoomRatio": MockTag([zoom]),
+    }
+
+
+def test_digitally_zoomed_images_get_their_own_camera(monkeypatch):
+    plain = create_exif_with_tags(zoom_tags(exifread.utils.Ratio(1, 1)), monkeypatch).extract_exif()
+    zoomed = create_exif_with_tags(zoom_tags(exifread.utils.Ratio(2, 1)), monkeypatch).extract_exif()
+
+    assert plain["model"] == "TestModel"
+    assert zoomed["model"] == "TestModel@2x"
+    assert zoomed["focal_ratio"] == plain["focal_ratio"]
+    assert zoomed["camera"] != plain["camera"]
+    assert plain["camera"] == exif.camera_id_(
+        "TestMake", "TestModel", plain["width"], plain["height"], "perspective", plain["focal_ratio"]
+    )
+
+
+def test_digital_zoom_keeps_plain_model_for_lookups(monkeypatch):
+    """Per-model lookups (sensor database, gimbal corrections) get the plain model."""
+    models = []
+    monkeypatch.setattr(exif.EXIF, "extract_opk", lambda self, geo, make, model: models.append(model))
+    create_exif_with_tags(zoom_tags(exifread.utils.Ratio(2, 1)), monkeypatch).extract_exif()
+    assert models == ["TestModel"]
+
+
 # ── DOP extraction ──────────────────────────────────────────────────
 
 

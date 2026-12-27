@@ -100,6 +100,19 @@ def camera_id(exif: Dict[str, Any]) -> str:
     )
 
 
+def model_with_digital_zoom(model: str, digital_zoom_ratio: Optional[float]) -> str:
+    """Camera model, with the digital zoom ratio appended (e.g. "Model@2x").
+
+    Digital zoom crops the sensor, so zoomed images are effectively another
+    camera. Some cameras keep the image size and focal length of 1x images
+    and only record the zoom in DigitalZoomRatio: tagging the model gives
+    them a camera id (and camera model overrides) of their own.
+    """
+    if digital_zoom_ratio is None or digital_zoom_ratio <= 1 or model == "unknown":
+        return model
+    return f"{model}@{float(digital_zoom_ratio):g}x"
+
+
 def camera_id_(
     make: str, model: str, width: int, height: int, projection_type: str, focal: float
 ) -> str:
@@ -274,6 +287,23 @@ class EXIF:
             sensor_string(make, model),
         )
         return focal_35, focal_ratio
+
+    def extract_digital_zoom_ratio(self) -> Optional[float]:
+        """Digital zoom ratio, or None when digital zoom was not used.
+
+        EXIF writes 0/0 or 1 when there was no digital zoom.
+        """
+        tag = self.tags.get("EXIF DigitalZoomRatio")
+        if tag is None:
+            return None
+        value = tag.values[0]
+        if isinstance(value, exifread.utils.Ratio):
+            if float(value.den) == 0:
+                return None
+            ratio = float(value.num) / float(value.den)
+        else:
+            ratio = float(value)
+        return ratio if ratio > 1 else None
 
     def extract_sensor_width(self) -> Optional[float]:
         """Compute sensor with from width and resolution."""
@@ -675,7 +705,8 @@ class EXIF:
         opk = self.extract_opk(geo, make, model)
         d = {
             "make": make,
-            "model": model,
+            # After the lookups above, which need the plain model.
+            "model": model_with_digital_zoom(model, self.extract_digital_zoom_ratio()),
             "width": width,
             "height": height,
             "projection_type": projection_type,
