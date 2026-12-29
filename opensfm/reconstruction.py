@@ -1229,24 +1229,34 @@ def reconstruct_from_prior(
     report = {}
     rec_report = {}
     report["retriangulate"] = [rec_report]
-    images = tracks_manager.get_shot_ids()
+    images = set(tracks_manager.get_shot_ids())
 
-    # copy prior poses, cameras
+    # Copy prior poses and cameras. Prior shots without any track (e.g. images
+    # that matched nothing) cannot be triangulated and would leave shots with
+    # no observations, which later stages do not expect, so they are dropped.
     reconstruction.cameras = rec_prior.cameras
-    for shot in rec_prior.shots.values():
-        reconstruction.add_shot(shot)
     prior_images = set(rec_prior.shots)
-    remaining_images = set(images) - prior_images
+    prior_images_without_tracks = prior_images - images
+    for shot in rec_prior.shots.values():
+        if shot.id in images:
+            reconstruction.add_shot(shot)
+    if prior_images_without_tracks:
+        logger.warning(
+            f"Dropping {len(prior_images_without_tracks)} prior shots without tracks: "
+            f"{sorted(prior_images_without_tracks)}"
+        )
+    remaining_images = images - prior_images
     reconstruction.map.set_observation_pool(
         tracks_manager.get_observation_pool())
 
     rec_report["num_prior_images"] = len(prior_images)
+    rec_report["num_prior_images_without_tracks"] = len(prior_images_without_tracks)
     rec_report["num_remaining_images"] = len(remaining_images)
 
     # Start with the known poses
     retriangulate(tracks_manager, reconstruction, data.config)
     paint_reconstruction(data, tracks_manager, reconstruction)
-    report["not_reconstructed_images"] = list(remaining_images)
+    report["not_reconstructed_images"] = sorted(remaining_images | prior_images_without_tracks)
     return report, reconstruction
 
 
